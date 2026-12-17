@@ -35,9 +35,10 @@ final class LauncherConfig {
     static String launcherGithubRepository() { return value("ERDVYN_LAUNCHER_GITHUB", "launcher.github.repository", "Jerkify/erdvyn-launcher"); }
     static String serverAddress() { return value("ERDVYN_SERVER_ADDRESS", "server.address", LauncherPaths.DEFAULT_SERVER); }
     static String statusAddress() {
-        String value = value("ERDVYN_STATUS_ADDRESS", "server.status.address", LauncherPaths.DEFAULT_SERVER + ":25575");
-        // Older launchers wrote the raw server IP into launcher.properties; follow DNS instead so a server move needs no client change.
-        return value.equals("57.128.231.8:25575") ? LauncherPaths.DEFAULT_SERVER + ":25575" : value;
+        String value = value("ERDVYN_STATUS_ADDRESS", "server.status.address", LauncherPaths.DEFAULT_SERVER);
+        // Older launchers wrote a fixed status port (the raw IP, later play.erdvyn.net:25575) into launcher.properties.
+        // The bare host follows DNS and its SRV record, so a server move needs no client change.
+        return value.equals("57.128.231.8:25575") || value.equals(LauncherPaths.DEFAULT_SERVER + ":25575") ? LauncherPaths.DEFAULT_SERVER : value;
     }
 
     static Path path() { return LauncherPaths.appRoot().resolve("launcher.properties"); }
@@ -59,7 +60,7 @@ final class LauncherConfig {
             } else {
                 String defaults = String.join("\n",
                         "server.address=" + LauncherPaths.DEFAULT_SERVER,
-                        "server.status.address=" + LauncherPaths.DEFAULT_SERVER + ":25575",
+                        "server.status.address=" + LauncherPaths.DEFAULT_SERVER,
                         "api.url=" + PRODUCTION_API,
                         "account.url=https://account.erdvyn.net",
                         "pack.manifest.url=" + PRODUCTION_API + "/api/pack/manifest",

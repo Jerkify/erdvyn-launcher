@@ -10,11 +10,14 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Hashtable;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import javax.naming.directory.Attribute;
+import javax.naming.directory.InitialDirContext;
 
 final class MinecraftServerStatus implements AutoCloseable {
     record Snapshot(boolean online, int players, int maxPlayers, long latencyMs, String version, String description, List<String> sample) {
@@ -38,11 +41,12 @@ final class MinecraftServerStatus implements AutoCloseable {
     private Snapshot ping() throws Exception {
         String address = LauncherConfig.statusAddress();
         int split = address.lastIndexOf(':');
-        String host = split > 0 ? address.substring(0, split) : address;
-        int port = split > 0 ? Integer.parseInt(address.substring(split + 1)) : 25565;
+        InetSocketAddress target = split > 0 ? new InetSocketAddress(address.substring(0, split), Integer.parseInt(address.substring(split + 1))) : resolve(address);
+        String host = target.getHostString();
+        int port = target.getPort();
         long started = System.nanoTime();
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(host, port), 3500);socket.setSoTimeout(3500);
+            socket.connect(target, 3500);socket.setSoTimeout(3500);
             DataOutputStream output = new DataOutputStream(socket.getOutputStream());DataInputStream input = new DataInputStream(socket.getInputStream());
             ByteArrayOutputStream handshakeBytes = new ByteArrayOutputStream();DataOutputStream handshake = new DataOutputStream(handshakeBytes);
             writeVarInt(handshake, 0);writeVarInt(handshake, 767);writeString(handshake, host);handshake.writeShort(port);writeVarInt(handshake, 1);
@@ -53,6 +57,21 @@ final class MinecraftServerStatus implements AutoCloseable {
             int online=json.path("players").path("online").asInt(),max=json.path("players").path("max").asInt();String version=json.path("version").path("name").asText("--");String description=description(json.path("description"));List<String> sample=new ArrayList<>();JsonNode samples=json.path("players").path("sample");if(samples.isArray())samples.forEach(item->{String name=item.path("name").asText();if(!name.isBlank())sample.add(name);});
             return new Snapshot(true,online,max,latency,version,description,List.copyOf(sample));
         }
+    }
+
+    /** The game's own rule for a bare host: follow its _minecraft._tcp SRV record, else port 25565. */
+    static InetSocketAddress resolve(String host) {
+        try {
+            Hashtable<String, String> env = new Hashtable<>();
+            env.put("java.naming.factory.initial", "com.sun.jndi.dns.DnsContextFactory");
+            env.put("com.sun.jndi.dns.timeout.initial", "2000");env.put("com.sun.jndi.dns.timeout.retries", "1");
+            Attribute srv = new InitialDirContext(env).getAttributes("_minecraft._tcp." + host, new String[]{"SRV"}).get("SRV");
+            if (srv != null) {
+                String[] record = srv.get().toString().split(" "); // priority weight port target.
+                return new InetSocketAddress(record[3].replaceFirst("\\.$", ""), Integer.parseInt(record[2]));
+            }
+        } catch (Exception ignored) {}
+        return new InetSocketAddress(host, 25565);
     }
 
     private static String description(JsonNode node) { if(node.isTextual())return node.asText();if(node.isObject())return node.path("text").asText();return ""; }
